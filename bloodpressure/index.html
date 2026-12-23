@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>Blood pressure log</title>
-<meta name="claude:search" content="A simple blood pressure log and diary. Type in the top number, bottom number and heart rate from a home monitor, see past readings newest first, and share, edit or delete each one. A black-and-white doctor report shows averages for the last 7, 14 or 30 days and saves as PDF or CSV. Looks like a white home blood pressure monitor on a blue field. Readings stay in the viewer's own browser.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600&display=swap">
 <style>
@@ -28,6 +27,8 @@ button,.btn{min-height:48px;padding:10px 18px;border-radius:10px;border:2px soli
 <style>
 .top{background:var(--blue);color:#fff}
 .top button{color:#fff}
+.acct{margin-top:14px;overflow-wrap:anywhere}.acct button{min-height:44px;padding:6px 14px}
+.move{background:#fff;color:#111827;border-radius:12px;padding:16px;margin-top:16px;display:grid;gap:12px}.top .move button{color:#1b4fa3}
 .warn{background:#ffe1da;color:#6b1405;padding:12px 16px;border-radius:10px;margin-bottom:18px}
 form{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(18px,3vw,36px);margin-top:24px;align-items:stretch}
 .unit{color-scheme:light;background:#f6f7f8;border-radius:26px;padding:18px;box-shadow:inset 0 -8px 0 #d3d7dd,0 10px 0 #0b2a5c55}
@@ -49,6 +50,8 @@ form{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp
 <section class="top band"><div class="in">
 <p class="warn" id="nostore" role="alert" hidden>This browser is blocking storage, so readings will disappear when you close the page. Try a normal (not private) window.</p>
 <div class="row between"><h1 id="formtitle">Blood pressure log</h1><button type="button" id="toreport">Print / Doctor report</button></div>
+<div class="row acct"><span id="acct" role="status">Saved on this device only.</span><button type="button" id="signin" disabled>Sign in with Google to sync</button><button type="button" id="signout" hidden>Sign out</button></div>
+<div class="move" id="move" hidden><p id="movetext"></p><div class="row"><button type="button" id="moveyes">Add to my account</button><button type="button" id="moveno">Not now</button></div></div>
 <form id="entry" novalidate autocomplete="off">
     <div class="unit"><div class="lcd">
     <label><span>Top number<small>Systolic, mmHg</small></span><input id="sys" inputmode="numeric" maxlength="3" placeholder="000"></label>
@@ -71,7 +74,7 @@ form{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp
 #list .n{overflow-wrap:anywhere}#list button{border:0;padding:8px 10px;text-decoration:underline;text-underline-offset:3px}
 .empty{padding:28px 0;border-top:2px solid var(--ink);margin-top:16px}
 .keep{border-top:2px solid var(--ink);margin-top:36px;padding-top:20px;display:grid;gap:12px}
-.keep p{max-width:68ch}
+.keep p{max-width:68ch}.keep .danger{background:#c8321b;border-color:#c8321b;color:#fff}button:disabled{opacity:.55;cursor:default}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);background:#111827;color:#fff;border:1px solid #6b7280;border-radius:12px;padding:8px 16px;display:flex;gap:12px;align-items:center;min-height:52px;z-index:5}
 #toast button{color:#fff;border:0;text-decoration:underline;padding:6px}
 @media(max-width:900px){#list li{grid-template-columns:minmax(0,1fr) auto}#list .d{grid-column:1/-1}#list .n{grid-column:1/-1}#list .n:empty{display:none}#list .a{grid-column:1/-1;margin-left:-10px}}
@@ -83,8 +86,15 @@ form{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp
 <button type="button" id="more" hidden style="margin-top:16px">Show older readings</button>
 <div class="keep">
     <h2>Keep a copy</h2>
-    <p>Readings are saved only in this browser, on this device. Clearing browser data erases them, and some browsers clear pages you haven't opened in a while. Save a copy now and then. You can load that copy here or on another device.</p>
+    <p id="keeplocal">Readings are saved only in this browser, on this device. Clearing browser data erases them, and some browsers clear pages you haven't opened in a while. Sign in to sync them, or save a copy now and then. You can load that copy here or on another device.</p>
+    <p id="keepcloud" hidden>Your readings are saved to your account and show up wherever you sign in. A saved copy is a good extra backup.</p>
     <div class="row"><button type="button" id="backup">Save all readings (CSV)</button><button type="button" id="load">Load a saved copy</button><input type="file" id="file" accept=".csv,text/csv" hidden></div>
+</div>
+<div class="keep">
+    <h2>Your privacy</h2>
+    <p>Without signing in, readings never leave this device. If you sign in, your readings and notes are stored under your account in this site's database, hosted by Google Firebase. Other users can't see them. The person who runs this site has access to the database.</p>
+    <div class="row" id="wipe" hidden><button type="button" id="del1">Delete my account and data</button></div>
+    <div class="row" id="wipe2" hidden><span>This permanently deletes every synced reading. You'll be asked to sign in again to confirm.</span><button type="button" id="del2" class="danger">Delete everything</button><button type="button" id="del3">Keep my data</button></div>
 </div>
 </div></section>
 </main>
@@ -142,11 +152,16 @@ let data={list:[],name:'',days:7}, storeOK=true;
 const read=()=>{try{const v=JSON.parse(localStorage.getItem(KEY));if(v&&Array.isArray(v.list))data={...data,...v}}catch(e){storeOK=false}};
 const write=()=>{try{localStorage.setItem(KEY,JSON.stringify(data));storeOK=true}catch(e){storeOK=false}$('nostore').hidden=storeOK;return storeOK};
 read();write();
+let cloud=null, wait=false;             /* cloud: {uid,list,ready} while signed in */
+const items=()=>cloud?cloud.list:data.list;
+const put=rs=>{if(cloud){cloud.put(rs);return true}
+read();for(const r of rs){const i=data.list.findIndex(x=>x.id===r.id);i<0?data.list.push(r):data.list[i]=r}return write()};
+const drop=ids=>{if(cloud){cloud.drop(ids);return}read();data.list=data.list.filter(x=>!ids.includes(x.id));write()};
 try{navigator.storage?.persist?.().catch(()=>{})}catch(e){}
 
 /* toast */
 let tt;
-const toast=(msg,undo)=>{const t=$('toast'),b=t.lastElementChild;t.firstElementChild.textContent=msg;b.hidden=!undo;b.onclick=()=>{t.hidden=true;undo()};t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,undo?9000:4500)};
+const toast=(msg,undo,label='Undo')=>{const t=$('toast'),b=t.lastElementChild;t.firstElementChild.textContent=msg;b.hidden=!undo;b.textContent=label;b.onclick=()=>{t.hidden=true;undo()};t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,undo?9000:4500)};
 
 /* entry form */
 let edit=null, timed=false, shown=50;
@@ -165,14 +180,13 @@ NUM.forEach(i=>$(i).addEventListener('input',e=>e.target.value=e.target.value.re
 $('when').addEventListener('input',()=>timed=true);
 $('entry').addEventListener('input',()=>{$('err').hidden=true;snap()});
 $('entry').addEventListener('submit',e=>{
-e.preventDefault();clock();read();
+e.preventDefault();if(wait)return;clock();
 const r={when:$('when').value.slice(0,16),note:$('note').value.trim().replace(/\s+/g,' ')};
 NUM.forEach(i=>r[i]=parseInt($(i).value,10));
 const bad=check(r);
 if(bad){$('err').textContent=bad[1];$('err').hidden=false;$(bad[0]).focus();return}
-const old=edit&&data.list.find(x=>x.id===edit);
-if(old)Object.assign(old,r);else data.list.push({id:uid(),made:Date.now(),...r});
-const ok=write(),sharing=e.submitter?.id==='saveshare';reset();draw();
+const old=edit&&items().find(x=>x.id===edit);
+const ok=put([old?{...old,...r}:{id:uid(),made:Date.now(),...r}]),sharing=e.submitter?.id==='saveshare';reset();draw();
 toast(!ok?'Added for now, but this browser would not store it.':old?'Changes saved.':`Saved ${r.sys}/${r.dia}, heart rate ${r.hr}.`);
 if(sharing)shareOne(r,ok?'Saved and copied':'Copied');
 document.activeElement?.blur();
@@ -189,15 +203,17 @@ try{await navigator.clipboard.writeText(text);toast(done+'. Paste it into a text
 /* history */
 const el=(t,c,s)=>{const n=document.createElement(t);if(c)n.className=c;if(s!=null)n.textContent=s;return n};
 const draw=()=>{
-const l=[...data.list].sort(newest);
+const l=[...items()].sort(newest),load=wait||cloud&&!cloud.ready;
+$('empty').textContent=load?'Loading your readings…':'Nothing saved yet. Type in the numbers from the monitor above and press Save.';
+$('save').disabled=$('saveshare').disabled=$('load').disabled=!!load;
 $('empty').hidden=l.length>0;$('list').hidden=!l.length;$('backup').disabled=!l.length;
 $('count').textContent=l.length?`${l.length} ${l.length===1?'reading':'readings'}, newest first`:'';
 $('list').replaceChildren(...l.slice(0,shown).map(r=>{
     const li=el('li'),a=el('div','a row'),ed=el('button',0,'Edit'),del=el('button',0,'Delete'),sh=el('button',0,'Share');
     ed.type=del.type=sh.type='button';sh.ariaLabel='Share reading from '+fmt(r.when);sh.onclick=()=>shareOne(r);ed.ariaLabel='Edit reading from '+fmt(r.when);del.ariaLabel='Delete reading from '+fmt(r.when);
     ed.onclick=()=>{edit=r.id;timed=true;NUM.forEach(i=>$(i).value=r[i]);$('when').value=r.when;$('note').value=r.note||'';$('err').hidden=true;mode();snap();scrollTo(0,0);$('sys').focus()};
-    del.onclick=()=>{read();data.list=data.list.filter(x=>x.id!==r.id);write();if(edit===r.id)reset();draw();
-    toast('Reading deleted.',()=>{read();data.list.push(r);write();draw()})};
+    del.onclick=()=>{drop([r.id]);if(edit===r.id)reset();draw();
+    const was=cloud;toast('Reading deleted.',()=>{if(was?.uid!==cloud?.uid)return;put([r]);draw()})};
     a.append(sh,ed,del);
     li.append(el('span','d',fmt(r.when)),el('b',0,`${r.sys}/${r.dia}`),el('span',0,`${r.hr} BPM`),el('span','n',r.note||''),a);
     return li}));
@@ -208,7 +224,7 @@ $('more').onclick=()=>{shown+=50;draw()};
 
 /* report */
 const pick=()=>{
-const now=new Date(),d=data.days,l=[...data.list].sort(newest);
+const now=new Date(),d=data.days,l=[...items()].sort(newest);
 const from=new Date(now.getFullYear(),now.getMonth(),now.getDate()-(d-1));
 const rows=d?l.filter(r=>new Date(r.when)>=from):l;
 const avg=k=>rows.length?String(Math.round(rows.reduce((s,r)=>s+r[k],0)/rows.length)):'–';
@@ -225,7 +241,7 @@ document.querySelectorAll('#seg button').forEach(b=>b.ariaPressed=String(+b.data
 };
 $('seg').onclick=e=>{const b=e.target.closest('button');if(b){read();data.days=+b.dataset.d;write();report()}};
 $('who').value=data.name;
-$('who').addEventListener('input',e=>{read();data.name=e.target.value.trim();write();report()});
+$('who').addEventListener('input',e=>{read();data.name=e.target.value.trim();write();cloud?.name(data.name);report()});
 
 /* files */
 const csvOf=l=>{const q=s=>{s=String(s??'');if(/^[=+\-@\t']/.test(s))s="'"+s;return/[",\r\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s};
@@ -248,20 +264,20 @@ try{
 }catch(e){toast('The file was not saved.')}
 };
 const csvBlob=l=>new Blob([csvOf(l)],{type:'text/csv'});
-$('backup').onclick=()=>give(fname('csv'),csvBlob([...data.list].sort(newest)));
+$('backup').onclick=()=>give(fname('csv'),csvBlob([...items()].sort(newest)));
 $('csv').onclick=()=>give(fname('csv'),csvBlob(pick().rows));
 $('load').onclick=()=>$('file').click();
 $('file').onchange=async e=>{
 const f=e.target.files[0];e.target.value='';if(!f)return;
 let rows;try{rows=parseCSV(await f.text())}catch(x){toast('That file could not be read.');return}
 if(!/^date$/i.test(rows[0]?.[0]||'')||!/^systolic$/i.test(rows[0]?.[2]||'')){toast('That is not a copy saved from this log.');return}
-read();const key=r=>[r.when,r.sys,r.dia,r.hr].join(),have=new Set(data.list.map(key)),added=[];let bad=0,dup=0;
+const key=r=>[r.when,r.sys,r.dia,r.hr].join(),have=new Set(items().map(key)),added=[];let bad=0,dup=0;
 for(const c of rows.slice(1)){if(!c.join('').trim())continue;
     const r={when:`${c[0]}T${c[1]}`,sys:+c[2],dia:+c[3],hr:+c[4],note:(c[5]||'').replace(/^'(?=[=+\-@\t'])/,'').slice(0,200)};
     if(check(r)){bad++;continue}if(have.has(key(r))){dup++;continue}
     have.add(key(r));added.push({id:uid(),made:Date.now(),...r})}
-data.list.push(...added);write();draw();
-toast(`Added ${added.length}.`+(dup?` ${dup} already here.`:'')+(bad?` ${bad} could not be read.`:''),added.length?()=>{const ids=new Set(added.map(x=>x.id));read();data.list=data.list.filter(x=>!ids.has(x.id));write();draw()}:null);
+if(added.length)put(added);draw();const was=cloud;
+toast(`Added ${added.length}.`+(dup?` ${dup} already here.`:'')+(bad?` ${bad} could not be read.`:''),added.length?()=>{if(was?.uid!==cloud?.uid)return;drop(added.map(x=>x.id));draw()}:null);
 };
 
 /* PDF: black text on white; scripts the built-in PDF font lacks are drawn as images */
@@ -307,16 +323,120 @@ try{if(navigator.canShare?.({files:[new File(['x'],'a.pdf',{type:'application/pd
     $('share').onclick=async()=>{const b=pdfOr();if(b)try{await navigator.share({files:[new File([b],fname('pdf'),{type:'application/pdf'})]})}catch(e){if(e.name!=='AbortError')toast('Sharing did not work. Save the PDF and send that.')}}}}catch(e){}
 }
 
+/* sign-in and sync (Firebase). These values identify the project and are not secret;
+the database's security rules are what keep each person's readings private. */
+const firebaseConfig={
+apiKey:'AIzaSyB4l9WZqHJtb--vIr9xjyJMNW13u3XDBwQ',
+authDomain:'bloodpressure-5d01b.firebaseapp.com',
+projectId:'bloodpressure-5d01b',
+storageBucket:'bloodpressure-5d01b.firebasestorage.app',
+messagingSenderId:'732340171298',
+appId:'1:732340171298:web:5da1a470b61beceab4d07b'
+};
+const SDK='https://www.gstatic.com/firebasejs/13.5.1/', FLAG='bp-signed-in';
+const flag=v=>{try{if(v===undefined)return localStorage.getItem(FLAG);v?localStorage.setItem(FLAG,'1'):localStorage.removeItem(FLAG)}catch(e){}};
+const say=t=>$('acct').textContent=t;
+const why=e=>({'auth/popup-blocked':'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.',
+'auth/unauthorized-domain':'Sign-in is not set up for this web address yet. The site owner needs to add it in Firebase under Authentication, Settings, Authorized domains.',
+'auth/operation-not-allowed':'Google sign-in is not turned on in Firebase yet.','auth/configuration-not-found':'Authentication is not set up in Firebase yet.',
+'auth/network-request-failed':'No internet connection. Try again when you are online.',
+'auth/user-mismatch':'That is a different Google account. Nothing was deleted.',
+'permission-denied':'The database refused access. The site owner should check that the Firestore rules are published.'}[e?.code]||`Something went wrong (${e?.code||'unknown'}). Try again.`);
+const quiet=e=>/popup-closed|cancelled-popup/.test(e?.code||'');
+if(flag()){wait=true;say('Signing you in…')}
+const account=()=>{
+$('signin').hidden=!!cloud||wait;$('signout').hidden=!cloud;$('wipe').hidden=!cloud;$('wipe2').hidden=true;
+$('keeplocal').hidden=!!cloud;$('keepcloud').hidden=!cloud;$('nostore').hidden=storeOK||!!cloud;
+if(!cloud)$('move').hidden=true;
+};
+const offerMove=()=>{const n=data.list.length;$('move').hidden=!(cloud?.ready&&n&&!cloud.later);
+$('movetext').textContent=`${n} ${n===1?'reading is':'readings are'} saved on this device but not in your account. Add ${n===1?'it':'them'} only if ${n===1?'it is':'they are'} yours.`};
+(async()=>{
+let A,F,auth,db,stop=null;
+try{
+    const [App,a,f]=await Promise.race([Promise.all(['app','auth','firestore'].map(m=>import(SDK+`firebase-${m}.js`))),new Promise((_,n)=>setTimeout(n,20000,new Error('timeout')))]);A=a;F=f;
+    const app=App.initializeApp(firebaseConfig);auth=A.getAuth(app);
+    try{db=F.initializeFirestore(app,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})})}
+    catch(e){db=F.getFirestore(app)}
+
+}catch(e){
+    const had=wait;wait=false;account();$('signin').hidden=true;
+    say(had?'Could not connect to your account. New readings stay on this device for now, and you can add them to your account next time.':'Saved on this device only. Sign-in needs an internet connection.');
+    draw();return;
+}
+const col=u=>F.collection(db,'users',u,'readings'), info=u=>F.doc(db,'users',u,'settings','report');
+const fail=e=>toast(why(e));
+const chunks=async(list,fn)=>{for(let i=0;i<list.length;i+=400){const b=F.writeBatch(db);list.slice(i,i+400).forEach(x=>fn(b,x));await b.commit()}};
+const body=({id,when,sys,dia,hr,note,made})=>({when,sys,dia,hr,note:note||'',made:made||0});
+const save=(u,rs)=>chunks(rs,(b,r)=>b.set(F.doc(col(u),r.id),body(r)));
+$('signin').disabled=false;
+
+A.onAuthStateChanged(auth,user=>{
+    stop?.();stop=null;wait=false;
+    if(edit)reset();
+    if(!user){cloud=null;flag(false);say('Saved on this device only.');read();$('who').value=data.name;account();draw();return}
+    flag(true);const u=user.uid,mine={uid:u,list:[],ready:false,later:false};cloud=mine;
+    mine.put=rs=>{save(u,rs).catch(fail)};
+    mine.drop=ids=>{chunks(ids,(b,id)=>b.delete(F.doc(col(u),id))).catch(fail)};
+    let nt;mine.name=n=>{clearTimeout(nt);nt=setTimeout(()=>F.setDoc(info(u),{name:n}).catch(fail),600)};
+    say(`Signed in as ${user.email||user.displayName||'you'}. Loading…`);account();draw();
+    const s1=F.onSnapshot(col(u),{includeMetadataChanges:true},snap=>{
+    if(cloud!==mine)return;
+    mine.list=snap.docs.map(d=>{const v=d.data();return{id:d.id,when:String(v.when||''),sys:+v.sys,dia:+v.dia,hr:+v.hr,note:String(v.note||''),made:+v.made||0}}).filter(r=>!isNaN(new Date(r.when)));
+    mine.ready=true;
+    const who=user.email||user.displayName||'your account';
+    say(snap.metadata.hasPendingWrites?(navigator.onLine?`Syncing to ${who}…`:`Offline. Will sync to ${who} when you're back online.`):snap.metadata.fromCache?`Signed in as ${who}. Connecting…`:`Synced to ${who}.`);
+    draw();offerMove();
+    },e=>{if(cloud!==mine)return;mine.ready=false;say(why(e));draw()});
+    const s2=F.onSnapshot(info(u),d=>{if(cloud!==mine||document.activeElement===$('who')||d.metadata.hasPendingWrites)return;
+    const known=d.exists();if(!known&&d.metadata.fromCache)return;read();
+    if(known){data.name=String(d.data().name||'')}else data.name='';
+    write();$('who').value=data.name;report()},()=>{});
+    stop=()=>{s1();s2()};
+});
+
+const google=()=>{const p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});return p};
+$('signin').onclick=async()=>{$('signin').disabled=true;try{await A.signInWithPopup(auth,google())}catch(e){if(!quiet(e))fail(e)}$('signin').disabled=false};
+/* leaving: also clear this account's offline copy, so the next person on this device can't see it */
+const leave=async()=>{stop?.();stop=null;cloud=null;flag(false);read();data.name='';write();
+    try{await A.signOut(auth)}catch(e){}
+    try{await F.terminate(db);await F.clearIndexedDbPersistence(db)}catch(e){}
+    location.reload()};
+$('signout').onclick=async()=>{$('signout').disabled=true;
+    const ok=await Promise.race([F.waitForPendingWrites(db).then(()=>true,()=>false),new Promise(r=>setTimeout(r,4000,false))]);
+    $('signout').disabled=false;
+    if(ok)leave();else toast("Some readings haven't synced yet. Signing out now would lose them.",leave,'Sign out anyway')};
+$('moveno').onclick=()=>{if(cloud)cloud.later=true;offerMove()};
+$('moveyes').onclick=async()=>{const mine=cloud;if(!mine)return;read();
+    const key=r=>[r.when,r.sys,r.dia,r.hr,r.note||''].join('|'),have=new Set(mine.list.map(key)),all=[...data.list],ids=all.map(r=>r.id);
+    $('moveyes').disabled=true;
+    try{await Promise.race([save(mine.uid,all.filter(r=>!have.has(key(r)))),new Promise((_,n)=>setTimeout(n,15000,{code:'auth/network-request-failed'}))]);
+    /* only cleared here once the server has confirmed them */
+    read();data.list=data.list.filter(r=>!ids.includes(r.id));write();toast('Added to your account.')}catch(e){fail(e)}
+    $('moveyes').disabled=false;offerMove();draw()};
+$('del1').onclick=()=>{$('wipe').hidden=true;$('wipe2').hidden=false};
+$('del3').onclick=()=>{$('wipe').hidden=false;$('wipe2').hidden=true};
+$('del2').onclick=async()=>{const user=auth.currentUser;if(!user)return;$('del2').disabled=true;
+    try{
+    await A.reauthenticateWithPopup(user,google());
+    const all=await F.getDocsFromServer(col(user.uid));
+    await chunks(all.docs,(b,d)=>b.delete(d.ref));await F.deleteDoc(info(user.uid));
+    stop?.();stop=null;
+    await A.deleteUser(user);await leave();
+    }catch(e){if(!quiet(e))fail(e)}
+    $('del2').disabled=false};
+})();
+
 /* views */
 const route=()=>{const r=location.hash==='#report';$('home').hidden=r;$('report').hidden=!r;if(r)report();scrollTo(0,0)};
 $('toreport').onclick=()=>{location.hash='report'};$('back').onclick=()=>{location.hash='log'};
 addEventListener('hashchange',route);
 addEventListener('storage',e=>{if(e.key===KEY){read();draw()}});
-setInterval(clock,10000);document.addEventListener('visibilitychange',()=>{clock();draw()});
+setInterval(clock,10000);document.addEventListener('visibilitychange',()=>{clock();draw()});account();
 
 /* keep half-typed readings when the page updates */
 function snap(){self.claude?.hot?.snapshot?.(()=>({edit,timed,v:[...NUM,'when','note'].map(i=>$(i).value)}))}
-const start=s=>{if(s?.v){edit=data.list.some(r=>r.id===s.edit)?s.edit:null;timed=!!s.timed;[...NUM,'when','note'].forEach((i,k)=>$(i).value=s.v[k]??'')}clock();mode();snap()};
+const start=s=>{if(s?.v){edit=items().some(r=>r.id===s.edit)?s.edit:null;timed=!!s.timed;[...NUM,'when','note'].forEach((i,k)=>$(i).value=s.v[k]??'')}clock();mode();snap()};
 clock();draw();route();
 self.claude?.hot?.ready?self.claude.hot.ready(start):start(self.claude?.hot?.data);
 }
